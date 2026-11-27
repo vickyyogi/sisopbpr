@@ -1,0 +1,12 @@
+datasource db {
+  provider = "postgresql"
+  schemas  = ["foundation_fixture"]
+}
+
+model MigrationProbe {
+  id    Int    @id
+  label String
+
+  @@map("migration_probe")
+  @@schema("foundation_fixture")
+}

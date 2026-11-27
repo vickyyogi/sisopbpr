@@ -1,0 +1,7 @@
+{
+  "name": "@bpr-ims/database",
+  "private": true,
+  "devDependencies": {
+    "prisma": "7.10.1"
+  }
+}

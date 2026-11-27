@@ -1,0 +1,43 @@
+rules:
+  - id: bpr-ims.dynamic-code-evaluation
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: Parse or dispatch structured input without evaluating it as code.
+    pattern-either:
+      - pattern: eval(...)
+      - pattern: new Function(...)
+      - pattern: Function(...)
+
+  - id: bpr-ims.shell-command-execution
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: Use execFile or spawn with a fixed executable and separate arguments.
+    pattern-either:
+      - patterns:
+          - pattern-either:
+              - pattern: $CHILD_PROCESS.exec(...)
+              - pattern: $CHILD_PROCESS.execSync(...)
+          - pattern-either:
+              - pattern-inside: |
+                  import * as $CHILD_PROCESS from 'node:child_process';
+                  ...
+              - pattern-inside: |
+                  const $CHILD_PROCESS = require('node:child_process');
+                  ...
+      - patterns:
+          - pattern: $EXEC(...)
+          - pattern-either:
+              - pattern-inside: |
+                  import { exec as $EXEC } from 'node:child_process';
+                  ...
+              - pattern-inside: |
+                  import { execSync as $EXEC } from 'node:child_process';
+                  ...
+
+  - id: bpr-ims.unsafe-prisma-raw-sql
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: Use Prisma's parameterized SQL APIs for raw queries.
+    pattern-either:
+      - pattern: $CLIENT.$queryRawUnsafe(...)
+      - pattern: $CLIENT.$executeRawUnsafe(...)

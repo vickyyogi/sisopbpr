@@ -1,0 +1,39 @@
+services:
+  postgres:
+    image: docker.io/library/postgres:17.12-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
+    environment:
+      POSTGRES_DB: bpr_ims_test
+      POSTGRES_USER: bpr_bootstrap
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+      POSTGRES_HOST_AUTH_METHOD: scram-sha-256
+    tmpfs:
+      - /var/lib/postgresql/data
+    secrets:
+      - postgres_password
+      - migrator_password
+      - runtime_password
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -h 127.0.0.1 -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"']
+      interval: 2s
+      timeout: 3s
+      retries: 25
+
+  migrate:
+    profiles: ['migration']
+    build:
+      context: ../..
+      dockerfile: infrastructure/postgres/Dockerfile.migrate
+    secrets:
+      - migrator_password
+
+networks:
+  default:
+    internal: true
+
+secrets:
+  postgres_password:
+    file: ${BPR_IMS_TEST_SECRET_DIRECTORY:?run pnpm test:db}/bootstrap
+  migrator_password:
+    file: ${BPR_IMS_TEST_SECRET_DIRECTORY:?run pnpm test:db}/migrator
+  runtime_password:
+    file: ${BPR_IMS_TEST_SECRET_DIRECTORY:?run pnpm test:db}/runtime

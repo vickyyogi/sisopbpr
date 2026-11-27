@@ -1,0 +1,15 @@
+**
+!package.json
+!pnpm-workspace.yaml
+!pnpm-lock.yaml
+!apps/
+!apps/api/
+!apps/api/package.json
+!apps/web/
+!apps/web/package.json
+!packages/
+!packages/database/
+!packages/database/package.json
+!packages/database/test/
+!packages/database/test/fixtures/
+!packages/database/test/fixtures/**

@@ -1,0 +1,17 @@
+FROM docker.io/library/node:22.23.5-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates openssl \
+    && rm -rf /var/lib/apt/lists/* \
+    && npm install --global pnpm@11.25.0
+
+WORKDIR /workspace
+COPY package.json pnpm-workspace.yaml pnpm-lock.yaml ./
+COPY apps/api/package.json apps/api/package.json
+COPY apps/web/package.json apps/web/package.json
+COPY packages/database/package.json packages/database/package.json
+RUN pnpm --filter @bpr-ims/database... install --frozen-lockfile
+COPY packages/database/test/fixtures packages/database/test/fixtures
+
+WORKDIR /workspace/packages/database
+ENTRYPOINT ["./node_modules/.bin/prisma"]

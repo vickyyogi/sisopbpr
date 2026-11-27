@@ -1,0 +1,28 @@
+name: sisopbpr-foundation
+
+services:
+  postgres:
+    image: docker.io/library/postgres:17.12-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
+    environment:
+      POSTGRES_DB: bpr_ims_dev
+      POSTGRES_USER: bpr_bootstrap
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+      POSTGRES_HOST_AUTH_METHOD: scram-sha-256
+    ports:
+      - '127.0.0.1:55432:5432'
+    volumes:
+      - postgres-dev:/var/lib/postgresql/data
+    secrets:
+      - postgres_password
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -h 127.0.0.1 -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"']
+      interval: 2s
+      timeout: 3s
+      retries: 25
+
+volumes:
+  postgres-dev:
+
+secrets:
+  postgres_password:
+    file: ./.secrets/postgres-dev-password
