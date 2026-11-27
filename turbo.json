@@ -5,6 +5,11 @@
       "cache": false,
       "persistent": true
     },
+    "@bpr-ims/api#dev": {
+      "cache": false,
+      "persistent": true,
+      "passThroughEnv": ["IAM_*"]
+    },
     "lint": {},
     "typecheck": {},
     "build": {

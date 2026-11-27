@@ -12,7 +12,8 @@
     "typecheck": "turbo run typecheck",
     "build": "turbo run build",
     "test": "turbo run test",
-    "test:db": "node --test infrastructure/postgres/test.mjs"
+    "test:db": "node --test infrastructure/postgres/test.mjs",
+    "test:iam": "pnpm --filter @bpr-ims/api build && node --test infrastructure/iam/iam.test.mjs"
   },
   "devDependencies": {
     "turbo": "2.11.13"

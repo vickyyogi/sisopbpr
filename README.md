@@ -58,3 +58,22 @@ pnpm test:db
 ```
 
 Scanner dan pengujian database menggunakan Docker. Tambahkan `--history` pada perintah scanner di clone Git lengkap yang sudah memiliki commit untuk ikut memeriksa riwayat kandidat. Runner GitHub Actions memakai opsi tersebut. Detail rancangan dan langkah aktivasi ada di [ADR CI](docs/adr/0003-pr-checks.md).
+
+## Login OIDC Foundation
+
+```sh
+pnpm test:iam
+```
+
+Pengujian membuat PostgreSQL dan Keycloak lokal yang disposable, mengimpor realm sintetis, dan menerapkan migrasi IAM. Container hanya memakai port loopback dinamis dan dihentikan setelah uji. Akun, secret client, dan secret TOTP fixture dibuat sementara di luar repository. Perintah memerlukan Docker lokal.
+
+Untuk memakai konfigurasi development sendiri, salin `apps/api/.env.example` ke `apps/api/.env.local` dan gunakan realm serta akun sintetis pada loopback. Daftarkan callback `http://127.0.0.1:3000/api/v1/auth/callback` dan redirect logout `http://127.0.0.1:3000/`. Client confidential memerlukan Authorization Code, PKCE S256, dan ACR yang dipetakan ke alur MFA realm. Berkas contoh tidak menyediakan kredensial atau durasi yang disahkan.
+
+Gunakan instance PostgreSQL development khusus IAM. Administrator lokal menyiapkan database `bpr_ims_iam`, login `bpr_iam_migrator` dan `bpr_iam_runtime`, serta ownership schema dan grant minimum sesuai [contoh bootstrap disposable](infrastructure/iam/bootstrap-test.sql). Jalankan konfigurasi migrasi `iam/prisma.config.mjs` dari paket database dengan `IAM_MIGRATOR_DATABASE_URL` yang menunjuk ke database lokal IAM dan role migrator. Contoh perintah tersedia di bawah.
+
+```sh
+pnpm --filter @bpr-ims/database exec prisma migrate deploy --config iam/prisma.config.mjs
+pnpm dev
+```
+
+Tanpa konfigurasi IAM, API menjalankan liveness dan UI menunjukkan layanan login belum tersedia. Konfigurasi staging memerlukan HTTPS dan hostname terpisah untuk web dan provider, PostgreSQL dengan verifikasi TLS, ACR yang disetujui, serta routing dan pengelola secret per lingkungan. Jangan catat query callback, cookie, atau header CSRF pada log proksi. [ADR IAM-001](docs/adr/0004-iam-oidc-session.md).

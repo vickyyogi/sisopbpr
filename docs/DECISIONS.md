@@ -14,6 +14,7 @@ Catat pihak yang mengambil keputusan, tanggal, alasan, dan tautan bukti ketika k
 | DEC-002 | 27 November 2026 | Pengguna meminta pelaksanaan FND-001. G0 dan persetujuan desain yang berlaku tetap perlu dicatat sesuai workflow proyek. | Arahan pengguna dalam chat dan [workflow pengembangan](AI_AGENT_DEVELOPMENT_WORKFLOW.md). |
 | DEC-012 | 27 November 2026 | Arahan pengguna untuk melanjutkan ditafsirkan sebagai izin menjalankan langkah bootstrap FND-001 dengan baseline awal. Persetujuan G0/G1 secara menyeluruh serta review desain lain tetap terbuka. | Arahan pengguna dalam chat dan [ADR Foundation](adr/0001-foundation-workspace.md). |
 | DEC-013 | 27 November 2026 | Pengguna menyetujui ADR 0002 untuk FND-002, termasuk Prisma Migrate, pemisahan peran database, dan fixture migrasi disposable. | Arahan pengguna dalam chat dan [ADR 0002](adr/0002-postgresql-foundation.md). |
+| DEC-014 | 27 November 2026 | Pengguna menyetujui ADR 0004 untuk implementasi IAM-001, termasuk OIDC dan schema sesi, dengan akun sintetis di lingkungan lokal/disposable. Parameter dan akses staging masih terbuka. | Arahan pengguna dalam chat dan [ADR 0004](adr/0004-iam-oidc-session.md). |
 
 ## Keputusan terbuka
 

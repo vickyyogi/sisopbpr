@@ -1,0 +1,29 @@
+datasource db {
+  provider = "postgresql"
+  schemas  = ["iam_auth"]
+}
+
+model OidcLoginTransaction {
+  handleHash String   @id @map("handle_hash") @db.Char(64)
+  stateHash  String   @map("state_hash") @db.Char(64)
+  nonce      String
+  verifier   String
+  expiresAt  DateTime @map("expires_at") @db.Timestamptz(3)
+
+  @@index([expiresAt], map: "oidc_login_transactions_expires_idx")
+  @@map("oidc_login_transactions")
+  @@schema("iam_auth")
+}
+
+model AuthSession {
+  handleHash String   @id @map("handle_hash") @db.Char(64)
+  issuer     String
+  subject    String
+  csrfToken  String   @map("csrf_token") @db.Char(43)
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  expiresAt  DateTime @map("expires_at") @db.Timestamptz(3)
+
+  @@index([expiresAt], map: "sessions_expires_idx")
+  @@map("sessions")
+  @@schema("iam_auth")
+}

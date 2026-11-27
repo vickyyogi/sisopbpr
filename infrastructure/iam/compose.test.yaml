@@ -1,0 +1,34 @@
+services:
+  postgres:
+    image: docker.io/library/postgres:17.12-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
+    environment:
+      POSTGRES_DB: bpr_ims_iam_test
+      POSTGRES_USER: bpr_bootstrap
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+      POSTGRES_HOST_AUTH_METHOD: scram-sha-256
+    tmpfs:
+      - /var/lib/postgresql/data
+    ports:
+      - '127.0.0.1::5432'
+    secrets:
+      - postgres_password
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -h 127.0.0.1 -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"']
+      interval: 2s
+      timeout: 3s
+      retries: 25
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.8.2@sha256:7e66a96e4739239070aeaf72e4c5decf0f7f682cfc725b9f7ea2b336eaba38b3
+    command: ['start-dev', '--import-realm', '--hostname-strict=false']
+    ports:
+      - '127.0.0.1::8080'
+    volumes:
+      - type: bind
+        source: ${BPR_IMS_IAM_TEST_DIRECTORY:?run pnpm test:iam}/realm.json
+        target: /opt/keycloak/data/import/realm.json
+        read_only: true
+
+secrets:
+  postgres_password:
+    file: ${BPR_IMS_IAM_TEST_DIRECTORY:?run pnpm test:iam}/postgres

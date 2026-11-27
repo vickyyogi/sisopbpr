@@ -50,3 +50,5 @@ jobs:
         run: pnpm test
       - name: Run isolated migration and privilege tests
         run: pnpm test:db
+      - name: Run local-fixture OIDC and MFA integration tests
+        run: pnpm test:iam
