@@ -42,6 +42,27 @@ Database development tersedia di `127.0.0.1:55432` dengan nama `bpr_ims_dev`. Ak
 
 `pnpm test:db` membangun runner Prisma dari lockfile dan menyiapkan PostgreSQL sementara dengan jaringan internal, secret acak, dan proyek Compose unik. Pengujian menerapkan fixture migrasi yang tersimpan di `packages/database/test/fixtures`, menjalankannya ulang, memeriksa hak runtime, lalu membersihkan resource pengujian. Database development tidak perlu dimulai. Build pertama memerlukan akses registry paket dan image. Desain dan cakupan persetujuan tercatat di [ADR PostgreSQL](docs/adr/0002-postgresql-foundation.md).
 
+## Uji coba lokal (demo)
+
+Demo lokal memakai PostgreSQL Docker, provider OIDC sintetis di loopback, dan data sintetis. Tidak memerlukan Keycloak maupun kredensial nyata. Prasyarat: Docker aktif dan `pnpm install` sudah dijalankan.
+
+```sh
+pnpm demo:setup
+pnpm demo
+```
+
+Buka `http://127.0.0.1:3000`. Halaman masuk demo menawarkan tiga peran sintetis:
+
+| Peran | Capability | Cakupan |
+| --- | --- | --- |
+| Staf Cabang Bandung | `foundation:synthetic_records:read` | `BR-BDG` saja |
+| Reviewer Kantor Pusat | `foundation:synthetic_records:read` | semua unit aktif |
+| Auditor Internal | `audit:events:read` | semua unit + event autentikasi sistem |
+
+`pnpm demo:setup` bersifat idempoten: menyalakan PostgreSQL development, membuat database `bpr_ims_iam` beserta role dan schema `iam_auth`/`audit`, menerapkan migrasi, dan mengisi unit, pengguna, assignment, serta record sintetis. Secret dibuat acak di `.secrets/` dan `apps/api/.env.local` hanya ditulis bila belum ada. `pnpm demo` menjalankan provider OIDC demo (`127.0.0.1:8081`), API (`3001`), dan web (`3000`); hentikan dengan `Ctrl+C`.
+
+Provider OIDC demo hanya menerima alamat loopback dan memilih peran tanpa kata sandi; jangan dipakai di luar lingkungan lokal. Untuk memulai dari awal, hentikan demo lalu jalankan `docker compose down -v` dan hapus `.secrets/iam-migrator-password`, `.secrets/iam-runtime-password`, `.secrets/iam-client-secret`, `.secrets/demo.env`, serta `apps/api/.env.local` sebelum `pnpm demo:setup` lagi.
+
 ## Pemeriksaan CI
 
 Jalankan perintah berikut dari root workspace untuk memeriksa perubahan lokal.
@@ -69,7 +90,7 @@ Pengujian membuat PostgreSQL dan Keycloak lokal yang disposable, mengimpor realm
 
 Untuk memakai konfigurasi development sendiri, salin `apps/api/.env.example` ke `apps/api/.env.local` dan gunakan realm serta akun sintetis pada loopback. Daftarkan callback `http://127.0.0.1:3000/api/v1/auth/callback` dan redirect logout `http://127.0.0.1:3000/`. Client confidential memerlukan Authorization Code, PKCE S256, dan ACR yang dipetakan ke alur MFA realm. Berkas contoh tidak menyediakan kredensial atau durasi yang disahkan.
 
-Gunakan instance PostgreSQL development khusus IAM. Administrator lokal menyiapkan database `bpr_ims_iam`, login `bpr_iam_migrator` dan `bpr_iam_runtime`, serta ownership schema dan grant minimum sesuai [contoh bootstrap disposable](infrastructure/iam/bootstrap-test.sql). Jalankan konfigurasi migrasi `iam/prisma.config.mjs` dari paket database dengan `IAM_MIGRATOR_DATABASE_URL` yang menunjuk ke database lokal IAM dan role migrator. Contoh perintah tersedia di bawah.
+Gunakan instance PostgreSQL development khusus IAM. Administrator lokal menyiapkan database `bpr_ims_iam`, login `bpr_iam_migrator` dan `bpr_iam_runtime`, schema `iam_auth` serta `audit` (masing-masing `AUTHORIZATION bpr_iam_migrator` dan `GRANT USAGE` ke runtime), serta ownership schema dan grant minimum sesuai [contoh bootstrap disposable](infrastructure/iam/bootstrap-test.sql). Jalankan konfigurasi migrasi `iam/prisma.config.mjs` dari paket database dengan `IAM_MIGRATOR_DATABASE_URL` yang menunjuk ke database lokal IAM dan role migrator. Contoh perintah tersedia di bawah.
 
 ```sh
 pnpm --filter @bpr-ims/database exec prisma migrate deploy --config iam/prisma.config.mjs

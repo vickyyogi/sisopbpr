@@ -212,7 +212,10 @@ test('OIDC IAM against disposable PostgreSQL and Keycloak', { timeout: 240_000 }
         encoding: 'utf8', timeout: 60_000,
       });
     }
-    assert.match(migrate(), /20261127000000_iam_sessions/);
+    const initialMigration = migrate();
+    assert.match(initialMigration, /20261127000000_iam_sessions/);
+    assert.match(initialMigration, /20261201000000_iam_organization_scope/);
+    assert.match(initialMigration, /20261202000000_audit_events/);
     assert.match(migrate(), /No pending migrations to apply/);
 
     const runtimeUrl = databaseUrl('bpr_iam_runtime', runtimePassword);
@@ -220,6 +223,18 @@ test('OIDC IAM against disposable PostgreSQL and Keycloak', { timeout: 240_000 }
     try {
       await assert.rejects(runtime.query('CREATE TABLE iam_auth.unauthorized (id integer)'), { code: '42501' });
       await assert.rejects(runtime.query('SELECT * FROM iam_auth._prisma_migrations'), { code: '42501' });
+      await assert.rejects(
+        runtime.query("INSERT INTO iam_auth.organization_units (id, code, name, unit_type) VALUES ('u1', 'BR-X', 'X', 'BRANCH')"),
+        { code: '42501' },
+      );
+      await assert.rejects(
+        runtime.query("INSERT INTO iam_auth.user_assignments (id, user_id, organization_unit_id, role_code, scope_mode) VALUES ('a1', 'u1', 'u1', 'HO_REVIEWER', 'ALL_UNITS')"),
+        { code: '42501' },
+      );
+      // Audit trail is append-only for the runtime role (SEC-FND-03)
+      await assert.rejects(runtime.query("UPDATE audit.events SET action = 'auth.logout'"), { code: '42501' });
+      await assert.rejects(runtime.query('DELETE FROM audit.events'), { code: '42501' });
+      await assert.rejects(runtime.query('TRUNCATE audit.events'), { code: '42501' });
     } finally {
       await runtime.end();
     }
@@ -281,8 +296,9 @@ test('OIDC IAM against disposable PostgreSQL and Keycloak', { timeout: 240_000 }
       const profile = await session(sessionCookie);
       assert.equal(profile.status, 200);
       const payload = await profile.json();
-      assert.deepEqual(Object.keys(payload).sort(), ['authenticated', 'csrfToken']);
+      assert.deepEqual(Object.keys(payload).sort(), ['authenticated', 'capabilities', 'csrfToken']);
       assert.equal(payload.authenticated, true);
+      assert.deepEqual(payload.capabilities, []);
       const logout = (headers) => visit(authPath + '/logout', { method: 'POST', headers: {
         cookie: sessionCookie, origin, 'x-csrf-token': payload.csrfToken, ...headers,
       } });
@@ -327,6 +343,181 @@ test('OIDC IAM against disposable PostgreSQL and Keycloak', { timeout: 240_000 }
       const valid = await authenticate('none');
       assert.equal(valid.headers.get('location'), '/');
       const active = valid.headers.getSetCookie().find((cookie) => cookie.startsWith('bpr_dev_session=')).split(';', 1)[0];
+      const recordsPath = '/api/v1/foundation/records';
+      const capabilities = async () =>
+        (await (await fetch(origin + authPath + '/session', { headers: { cookie: active } })).json()).capabilities;
+      assert.equal((await fetch(origin + recordsPath)).status, 401);
+      assert.equal((await fetch(origin + recordsPath + '/rec-bdg-1')).status, 401);
+      assert.equal((await fetch(origin + recordsPath, { headers: { cookie: active } })).status, 403);
+
+      await bootstrap.query(
+        `INSERT INTO iam_auth.organization_units (id, code, name, unit_type, active) VALUES
+           ('unit-ho', 'HO-PST', 'Kantor Pusat Sintetis', 'HEAD_OFFICE', true),
+           ('unit-bdg', 'BR-BDG', 'Cabang Bandung Sintetis', 'BRANCH', true),
+           ('unit-sby', 'BR-SBY', 'Cabang Surabaya Sintetis', 'BRANCH', true),
+           ('unit-non', 'BR-NON', 'Cabang Nonaktif Sintetis', 'BRANCH', false);
+         INSERT INTO iam_auth.synthetic_branch_records (id, organization_unit_id, reference_code, title) VALUES
+           ('rec-bdg-1', 'unit-bdg', 'REF-BDG-001', 'Berkas Cabang Bandung 1'),
+           ('rec-bdg-2', 'unit-bdg', 'REF-BDG-002', 'Berkas Cabang Bandung 2'),
+           ('rec-sby-1', 'unit-sby', 'REF-SBY-001', 'Berkas Cabang Surabaya 1'),
+           ('rec-non-1', 'unit-non', 'REF-NON-001', 'Berkas Cabang Nonaktif 1')`,
+      );
+      await bootstrap.query(
+        'INSERT INTO iam_auth.users (id, issuer, subject, username, active) VALUES ($1, $2, $3, $4, true)',
+        ['user-1', provider.issuer, 'synthetic-subject', 'synthetic-user'],
+      );
+      await bootstrap.query(
+        `INSERT INTO iam_auth.user_assignments (id, user_id, organization_unit_id, role_code, scope_mode, active) VALUES
+           ('asg-session-only', 'user-1', 'unit-sby', 'SESSION_ONLY', 'ASSIGNED_UNIT', true)`,
+      );
+
+      // SESSION_ONLY has no foundation:synthetic_records:read permission (IAM-AC-04)
+      assert.equal((await fetch(origin + recordsPath, { headers: { cookie: active } })).status, 403);
+      assert.equal((await fetch(origin + recordsPath + '/rec-sby-1', { headers: { cookie: active } })).status, 403);
+      // Navigation capabilities mirror granted permissions only (UI-001)
+      assert.deepEqual(await capabilities(), []);
+
+      // Invalid ALL_UNITS attached to a BRANCH unit must not grant access
+      await bootstrap.query(
+        `INSERT INTO iam_auth.user_assignments (id, user_id, organization_unit_id, role_code, scope_mode, active)
+         VALUES ('asg-invalid-all', 'user-1', 'unit-sby', 'HO_REVIEWER', 'ALL_UNITS', true)`,
+      );
+      assert.equal((await fetch(origin + recordsPath, { headers: { cookie: active } })).status, 403);
+      await bootstrap.query("DELETE FROM iam_auth.user_assignments WHERE id = 'asg-invalid-all'");
+
+      // Grant BRANCH_VIEWER on BR-BDG while keeping SESSION_ONLY on BR-SBY (dual-assignment isolation, IAM-AC-02 & IAM-AC-03)
+      await bootstrap.query(
+        `INSERT INTO iam_auth.user_assignments (id, user_id, organization_unit_id, role_code, scope_mode, active)
+         VALUES ('asg-bdg-viewer', 'user-1', 'unit-bdg', 'BRANCH_VIEWER', 'ASSIGNED_UNIT', true)`,
+      );
+      const bdgList = await fetch(origin + recordsPath, { headers: { cookie: active } });
+      assert.equal(bdgList.status, 200);
+      assert.equal(bdgList.headers.get('cache-control'), 'no-store');
+      assert.deepEqual(await capabilities(), ['foundation:synthetic_records:read']);
+      assert.deepEqual(await bdgList.json(), {
+        items: [
+          { id: 'rec-bdg-1', referenceCode: 'REF-BDG-001', title: 'Berkas Cabang Bandung 1', unitCode: 'BR-BDG' },
+          { id: 'rec-bdg-2', referenceCode: 'REF-BDG-002', title: 'Berkas Cabang Bandung 2', unitCode: 'BR-BDG' },
+        ],
+        total: 2,
+        scopeUnits: ['BR-BDG'],
+      });
+
+      const bdgFiltered = await fetch(origin + recordsPath + '?unitCode=BR-BDG', { headers: { cookie: active } });
+      assert.equal(bdgFiltered.status, 200);
+      assert.equal((await bdgFiltered.json()).total, 2);
+
+      // Cross-branch filter, inactive branch filter, and invalid filter
+      assert.equal((await fetch(origin + recordsPath + '?unitCode=BR-SBY', { headers: { cookie: active } })).status, 403);
+      assert.equal((await fetch(origin + recordsPath + '?unitCode=BR-NON', { headers: { cookie: active } })).status, 403);
+      assert.equal((await fetch(origin + recordsPath + '?unitCode=bad%20code', { headers: { cookie: active } })).status, 400);
+
+      // Detail within branch vs cross-branch vs inactive vs missing
+      const bdgDetail = await fetch(origin + recordsPath + '/rec-bdg-1', { headers: { cookie: active } });
+      assert.equal(bdgDetail.status, 200);
+      assert.deepEqual(await bdgDetail.json(), {
+        id: 'rec-bdg-1', referenceCode: 'REF-BDG-001', title: 'Berkas Cabang Bandung 1', unitCode: 'BR-BDG',
+      });
+      assert.equal((await fetch(origin + recordsPath + '/rec-sby-1', { headers: { cookie: active } })).status, 403);
+      assert.equal((await fetch(origin + recordsPath + '/rec-non-1', { headers: { cookie: active } })).status, 403);
+      assert.equal((await fetch(origin + recordsPath + '/rec-missing', { headers: { cookie: active } })).status, 404);
+      assert.equal((await fetch(origin + recordsPath + '/bad%20id', { headers: { cookie: active } })).status, 400);
+
+      // Dual-branch assignment (BR-BDG + BR-SBY)
+      await bootstrap.query(
+        `INSERT INTO iam_auth.user_assignments (id, user_id, organization_unit_id, role_code, scope_mode, active)
+         VALUES ('asg-sby-viewer', 'user-1', 'unit-sby', 'BRANCH_VIEWER', 'ASSIGNED_UNIT', true)`,
+      );
+      const dualList = await (await fetch(origin + recordsPath, { headers: { cookie: active } })).json();
+      assert.equal(dualList.total, 3);
+      assert.deepEqual(dualList.scopeUnits, ['BR-BDG', 'BR-SBY']);
+      const sbyNarrowed = await (await fetch(origin + recordsPath + '?unitCode=BR-SBY', { headers: { cookie: active } })).json();
+      assert.equal(sbyNarrowed.total, 1);
+      assert.deepEqual(sbyNarrowed.scopeUnits, ['BR-SBY']);
+      assert.equal((await fetch(origin + recordsPath + '/rec-sby-1', { headers: { cookie: active } })).status, 200);
+
+      // Head Office ALL_UNITS scope excludes inactive units
+      await bootstrap.query("UPDATE iam_auth.user_assignments SET active = false WHERE id IN ('asg-bdg-viewer', 'asg-sby-viewer')");
+      await bootstrap.query(
+        `INSERT INTO iam_auth.user_assignments (id, user_id, organization_unit_id, role_code, scope_mode, active)
+         VALUES ('asg-ho-reviewer', 'user-1', 'unit-ho', 'HO_REVIEWER', 'ALL_UNITS', true)`,
+      );
+      const hoList = await (await fetch(origin + recordsPath, { headers: { cookie: active } })).json();
+      assert.equal(hoList.total, 3);
+      assert.deepEqual(hoList.scopeUnits, ['BR-BDG', 'BR-SBY', 'HO-PST']);
+      assert.equal((await fetch(origin + recordsPath + '/rec-non-1', { headers: { cookie: active } })).status, 403);
+
+      // IAM-003 defense-in-depth: user deactivation and seat revocation remain effective while session is valid
+      await bootstrap.query("UPDATE iam_auth.user_assignments SET active = false WHERE id = 'asg-ho-reviewer'");
+      assert.equal((await fetch(origin + recordsPath, { headers: { cookie: active } })).status, 403);
+      assert.equal((await fetch(origin + recordsPath + '/rec-bdg-1', { headers: { cookie: active } })).status, 403);
+      await bootstrap.query("UPDATE iam_auth.user_assignments SET active = true WHERE id = 'asg-ho-reviewer'");
+      assert.equal((await fetch(origin + recordsPath, { headers: { cookie: active } })).status, 200);
+      await bootstrap.query("UPDATE iam_auth.users SET active = false WHERE id = 'user-1'");
+      assert.equal((await fetch(origin + recordsPath, { headers: { cookie: active } })).status, 403);
+      await bootstrap.query("UPDATE iam_auth.users SET active = true WHERE id = 'user-1'");
+
+      // Immediate revocation while session remains valid: assignment revocation and user deactivation (IAM-AC-05)
+      await bootstrap.query("UPDATE iam_auth.user_assignments SET active = false WHERE id = 'asg-ho-reviewer'");
+      assert.equal((await fetch(origin + recordsPath, { headers: { cookie: active } })).status, 403);
+      assert.equal((await fetch(origin + recordsPath + '/rec-bdg-1', { headers: { cookie: active } })).status, 403);
+
+      await bootstrap.query("UPDATE iam_auth.user_assignments SET active = true WHERE id = 'asg-ho-reviewer'");
+      assert.equal((await fetch(origin + recordsPath, { headers: { cookie: active } })).status, 200);
+      await bootstrap.query("UPDATE iam_auth.users SET active = false WHERE id = 'user-1'");
+      assert.equal((await fetch(origin + recordsPath, { headers: { cookie: active } })).status, 403);
+      assert.equal((await fetch(origin + recordsPath + '/rec-bdg-1', { headers: { cookie: active } })).status, 403);
+
+      // AUDLOG-001: append-only audit trail with correlation ID and scoped reader
+      await bootstrap.query("UPDATE iam_auth.users SET active = true WHERE id = 'user-1'");
+      const auditPath = '/api/v1/audit/events';
+      assert.equal((await fetch(origin + auditPath)).status, 401);
+      assert.equal((await fetch(origin + auditPath, { headers: { cookie: active } })).status, 403);
+
+      const correlation = 'trace-correlation-0001';
+      const traced = await fetch(origin + recordsPath, { headers: { cookie: active, 'x-correlation-id': correlation } });
+      assert.equal(traced.status, 200);
+      assert.equal(traced.headers.get('x-correlation-id'), correlation);
+      const generated = await fetch(origin + recordsPath, { headers: { cookie: active, 'x-correlation-id': 'bad' } });
+      assert.equal(generated.headers.get('x-correlation-id')?.length, 36);
+
+      // Branch auditor only sees its own branch events
+      await bootstrap.query(
+        `INSERT INTO iam_auth.user_assignments (id, user_id, organization_unit_id, role_code, scope_mode, active)
+         VALUES ('asg-audit-sby', 'user-1', 'unit-sby', 'AUDIT_REVIEWER', 'ASSIGNED_UNIT', true)`,
+      );
+      const branchAudit = await fetch(origin + auditPath, { headers: { cookie: active } });
+      assert.equal(branchAudit.status, 200);
+      assert.equal(branchAudit.headers.get('cache-control'), 'no-store');
+      assert.deepEqual(await capabilities(), ['foundation:synthetic_records:read', 'audit:events:read']);
+      const branchEvents = (await branchAudit.json()).items;
+      assert.ok(branchEvents.length > 0);
+      assert.ok(branchEvents.every((event) => event.organizationUnitId === 'unit-sby'));
+      assert.ok(branchEvents.some((event) => event.action === 'foundation.records.denied'));
+      assert.deepEqual(Object.keys(branchEvents[0]).sort(),
+        ['action', 'actorSubject', 'correlationId', 'createdAt', 'entityId', 'entityType', 'organizationUnitId', 'outcome']);
+
+      // Head Office auditor reaches branch reads, filter matches, and system-level auth events
+      await bootstrap.query("UPDATE iam_auth.user_assignments SET active = false WHERE id = 'asg-audit-sby'");
+      await bootstrap.query(
+        `INSERT INTO iam_auth.user_assignments (id, user_id, organization_unit_id, role_code, scope_mode, active)
+         VALUES ('asg-audit-ho', 'user-1', 'unit-ho', 'AUDIT_REVIEWER', 'ALL_UNITS', true)`,
+      );
+      const tracedEvents = (await (await fetch(origin + auditPath + '?correlationId=' + correlation,
+        { headers: { cookie: active } })).json()).items;
+      assert.ok(tracedEvents.length > 0);
+      assert.ok(tracedEvents.every((event) => event.correlationId === correlation));
+      assert.ok(tracedEvents.some((event) => event.action === 'foundation.records.read' && event.outcome === 'SUCCESS'));
+
+      const allEvents = (await (await fetch(origin + auditPath, { headers: { cookie: active } })).json()).items;
+      assert.ok(allEvents.some((event) => event.action === 'auth.login_succeeded' && event.organizationUnitId === null));
+      assert.ok(allEvents.some((event) => event.action === 'auth.logout'));
+
+      // Filters are allowlisted and validation rejects unknown values
+      assert.equal((await fetch(origin + auditPath + '?correlationId=bad', { headers: { cookie: active } })).status, 400);
+      assert.equal((await fetch(origin + auditPath + '?action=eval', { headers: { cookie: active } })).status, 400);
+      assert.equal((await fetch(origin + auditPath + '?action=auth.logout', { headers: { cookie: active } })).status, 200);
+
       const repeated = await authenticate('none', active);
       assert.equal(repeated.headers.get('location'), '/');
       const replacement = repeated.headers.getSetCookie().find((cookie) => cookie.startsWith('bpr_dev_session=')).split(';', 1)[0];

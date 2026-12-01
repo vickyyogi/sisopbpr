@@ -13,7 +13,9 @@
     "build": "turbo run build",
     "test": "turbo run test",
     "test:db": "node --test infrastructure/postgres/test.mjs",
-    "test:iam": "pnpm --filter @bpr-ims/api build && node --test infrastructure/iam/iam.test.mjs"
+    "test:iam": "pnpm --filter @bpr-ims/api build && node --test infrastructure/iam/iam.test.mjs",
+    "demo:setup": "node infrastructure/demo/setup.mjs",
+    "demo": "node infrastructure/demo/run.mjs"
   },
   "devDependencies": {
     "turbo": "2.11.13"

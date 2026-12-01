@@ -1,6 +1,6 @@
 datasource db {
   provider = "postgresql"
-  schemas  = ["iam_auth"]
+  schemas  = ["iam_auth", "audit"]
 }
 
 model OidcLoginTransaction {
@@ -26,4 +26,77 @@ model AuthSession {
   @@index([expiresAt], map: "sessions_expires_idx")
   @@map("sessions")
   @@schema("iam_auth")
+}
+
+model OrganizationUnit {
+  id          String                  @id
+  code        String                  @unique
+  name        String
+  unitType    String                  @map("unit_type")
+  active      Boolean                 @default(true)
+  assignments UserAssignment[]
+  records     SyntheticBranchRecord[]
+
+  @@map("organization_units")
+  @@schema("iam_auth")
+}
+
+model IamUser {
+  id          String           @id
+  issuer      String
+  subject     String
+  username    String
+  active      Boolean          @default(true)
+  assignments UserAssignment[]
+
+  @@unique([issuer, subject], map: "users_issuer_subject_key")
+  @@map("users")
+  @@schema("iam_auth")
+}
+
+model UserAssignment {
+  id                 String           @id
+  userId             String           @map("user_id")
+  organizationUnitId String           @map("organization_unit_id")
+  roleCode           String           @map("role_code")
+  scopeMode          String           @map("scope_mode")
+  active             Boolean          @default(true)
+  user               IamUser          @relation(fields: [userId], references: [id], onDelete: Restrict)
+  organizationUnit   OrganizationUnit @relation(fields: [organizationUnitId], references: [id], onDelete: Restrict)
+
+  @@index([userId, active], map: "user_assignments_user_active_idx")
+  @@map("user_assignments")
+  @@schema("iam_auth")
+}
+
+model SyntheticBranchRecord {
+  id                 String           @id
+  organizationUnitId String           @map("organization_unit_id")
+  referenceCode      String           @unique @map("reference_code")
+  title              String
+  createdAt          DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  organizationUnit   OrganizationUnit @relation(fields: [organizationUnitId], references: [id], onDelete: Restrict)
+
+  @@index([organizationUnitId, id], map: "synthetic_branch_records_unit_id_idx")
+  @@map("synthetic_branch_records")
+  @@schema("iam_auth")
+}
+
+model AuditEvent {
+  id                 String   @id
+  correlationId      String   @map("correlation_id")
+  actorIssuer        String?  @map("actor_issuer")
+  actorSubject       String?  @map("actor_subject")
+  action             String
+  entityType         String   @map("entity_type")
+  entityId           String?  @map("entity_id")
+  organizationUnitId String?  @map("organization_unit_id")
+  outcome            String
+  createdAt          DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([createdAt], map: "audit_events_created_at_idx")
+  @@index([correlationId], map: "audit_events_correlation_id_idx")
+  @@index([organizationUnitId, createdAt], map: "audit_events_unit_created_at_idx")
+  @@map("events")
+  @@schema("audit")
 }

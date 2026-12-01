@@ -9,6 +9,14 @@ const nextConfig = {
         source: '/api/v1/auth/:path*',
         destination: 'http://127.0.0.1:3001/api/v1/auth/:path*',
       },
+      {
+        source: '/api/v1/foundation/:path*',
+        destination: 'http://127.0.0.1:3001/api/v1/foundation/:path*',
+      },
+      {
+        source: '/api/v1/audit/:path*',
+        destination: 'http://127.0.0.1:3001/api/v1/audit/:path*',
+      },
     ];
   },
 };
